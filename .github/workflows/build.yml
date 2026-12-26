@@ -1,0 +1,210 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Write app files
+        run: |
+          mkdir -p app/src/main/java/com/wdex/app app/src/main/assets
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android {
+            namespace 'com.wdex.app'
+            compileSdk 35
+            defaultConfig { applicationId 'com.wdex.app'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <queries><intent>
+              <action android:name="android.intent.action.MAIN"/>
+              <category android:name="android.intent.category.LAUNCHER"/>
+            </intent></queries>
+            <application android:label="Wireless DeX for Samsung M17 5G"
+                android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+              <activity android:name=".MainActivity" android:exported="true"
+                  android:screenOrientation="sensorLandscape"
+                  android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/wdex/app/MainActivity.java <<'EOF'
+          package com.wdex.app;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.ResolveInfo;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebView;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          public class MainActivity extends Activity {
+            WebView web;
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              web = new WebView(this);
+              web.getSettings().setJavaScriptEnabled(true);
+              web.getSettings().setDomStorageEnabled(true);
+              web.addJavascriptInterface(this, "Phone");
+              web.loadUrl("file:///android_asset/index.html");
+              setContentView(web);
+            }
+            @Override public void onWindowFocusChanged(boolean f) {
+              super.onWindowFocusChanged(f);
+              if (f) getWindow().getDecorView().setSystemUiVisibility(
+                  View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                  | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            }
+            @Override public void onBackPressed() { web.evaluateJavascript("back()", null); }
+            @JavascriptInterface public String apps() {
+              JSONArray list = new JSONArray();
+              Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+              for (ResolveInfo r : getPackageManager().queryIntentActivities(i, 0)) {
+                try {
+                  list.put(new JSONObject()
+                      .put("n", r.loadLabel(getPackageManager()).toString())
+                      .put("p", r.activityInfo.packageName));
+                } catch (Exception e) { }
+              }
+              return list.toString();
+            }
+            @JavascriptInterface public void open(final String p) {
+              runOnUiThread(() -> {
+                Intent i = getPackageManager().getLaunchIntentForPackage(p);
+                if (i != null) startActivity(i);
+              });
+            }
+          }
+          EOF
+          cat > app/src/main/assets/index.html <<'EOF'
+          <!DOCTYPE html><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <style>
+          *{box-sizing:border-box;font-family:sans-serif}
+          body{margin:0;height:100vh;overflow:hidden;color:#eef;background:linear-gradient(135deg,#0b1f4d,#2456a6 55%,#6b4fa8);user-select:none}
+          button{background:none;border:0;color:inherit;font-size:13px;border-radius:8px;padding:6px 10px}
+          button:hover,button:focus-visible{background:#ffffff33}
+          #icons{position:absolute;top:10px;left:10px;display:flex;flex-direction:column;gap:8px}
+          #bar{position:absolute;bottom:0;left:0;right:0;height:44px;background:#101318ee;display:flex;align-items:center;gap:4px;padding:0 8px;z-index:9999}
+          #tasks{flex:1;display:flex;gap:4px;overflow:hidden}
+          #menu{position:absolute;bottom:50px;left:8px;width:260px;max-height:75vh;overflow:auto;background:#181c25f5;border-radius:14px;padding:8px;z-index:9998;display:none}
+          #menu button,#menu input{display:block;width:100%;text-align:left}
+          #menu input,textarea,.calc input{background:#fff;color:#111;border:0;border-radius:6px;padding:8px}
+          .win{position:absolute;display:flex;flex-direction:column;background:#20242e;border-radius:10px;overflow:hidden;resize:both;min-width:220px;min-height:170px;box-shadow:0 8px 30px #0008}
+          .win.max{left:0!important;top:0!important;width:100%!important;height:calc(100% - 44px)!important;resize:none;border-radius:0}
+          .title{display:flex;align-items:center;background:#2d3340;padding-left:10px;cursor:move;touch-action:none;font-size:13px}
+          .title span{flex:1}
+          .body{flex:1;min-height:0;padding:8px;display:flex;flex-direction:column;gap:6px}
+          textarea{flex:1;resize:none;font-size:15px}
+          .keys{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+          .keys button{background:#ffffff1a;font-size:17px;padding:2px}
+          </style>
+          <div id="icons"></div>
+          <div id="menu"></div>
+          <div id="bar"><button id="start">&#9783; Start</button><div id="tasks"></div><span id="clock"></span></div>
+          <script>
+          const $=s=>document.querySelector(s),menu=$('#menu');
+          let z=1,n=0;
+          const el=(tag,text,click)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(click)e.onclick=click;return e};
+          function win(name,fill){
+            menu.style.display='none';
+            const w=el('div'),t=el('div'),body=el('div'),task=el('button',name);
+            w.className='win';t.className='title';body.className='body';
+            const k=n++%5;
+            w.style.cssText='left:'+(110+k*30)+'px;top:'+(10+k*20)+'px;width:320px;height:260px';
+            const front=()=>{w.style.display='flex';w.style.zIndex=++z};
+            w.close=()=>{w.remove();task.remove()};
+            const max=()=>w.classList.toggle('max');
+            t.append(el('span',name),el('button','\u2013',()=>w.style.display='none'),el('button','\u25A1',max),el('button','\u2715',w.close));
+            t.ondblclick=max;
+            t.onpointerdown=e=>{
+              if(e.target.tagName=='BUTTON'||w.classList.contains('max'))return;
+              const x=e.clientX-w.offsetLeft,y=e.clientY-w.offsetTop;
+              t.setPointerCapture(e.pointerId);
+              t.onpointermove=m=>{
+                w.style.left=Math.max(-200,Math.min(innerWidth-60,m.clientX-x))+'px';
+                w.style.top=Math.max(0,Math.min(innerHeight-80,m.clientY-y))+'px';
+              };
+              t.onpointerup=t.onpointercancel=()=>t.onpointermove=null;
+            };
+            w.addEventListener('pointerdown',front);
+            task.onclick=()=>w.style.display!='none'&&w.style.zIndex==z?w.style.display='none':front();
+            fill(body);w.append(t,body);document.body.append(w);$('#tasks').append(task);front();
+          }
+          function notes(){win('Notes',b=>{
+            const a=el('textarea');a.placeholder='Type a note';
+            a.value=localStorage.getItem('note')||'';
+            a.oninput=()=>localStorage.setItem('note',a.value);
+            b.className+=' notes';b.append(a);
+          })}
+          function calc(){win('Calculator',b=>{
+            const i=el('input'),g=el('div');g.className='keys';b.className+=' calc';
+            const run=()=>{
+              const s=i.value.replace(/(^|[^\d.])0+(?=\d)/g,'$1');
+              if(!/^[\d+\-*\/.() ]+$/.test(s))return;
+              try{i.value=String(Function('return '+s.replace(/-/g,' - '))())}catch(e){i.value='Error'}
+            };
+            i.onkeydown=e=>{if(e.key=='Enter')run()};
+            for(const c of ['C','(',')','/','7','8','9','*','4','5','6','-','1','2','3','+','0','.','\u232B','='])
+              g.append(el('button',c,()=>{
+                if(i.value=='Error')i.value='';
+                if(c=='C')i.value='';else if(c=='=')run();else if(c=='\u232B')i.value=i.value.slice(0,-1);else i.value+=c;
+              }));
+            b.append(i,g);
+          })}
+          $('#icons').append(el('button','\uD83D\uDCDD Notes',notes),el('button','\uD83E\uDDEE Calculator',calc));
+          $('#start').onclick=()=>{
+            if(menu.style.display=='block'){menu.style.display='none';return}
+            menu.innerHTML='';
+            const q=el('input');q.placeholder='Search apps';
+            const list=el('div');
+            const apps=window.Phone?JSON.parse(Phone.apps()).sort((a,b)=>a.n.localeCompare(b.n)):[];
+            const show=()=>{list.innerHTML='';apps.filter(a=>a.n.toLowerCase().includes(q.value.toLowerCase())).forEach(a=>list.append(el('button',a.n,()=>Phone.open(a.p))))};
+            q.oninput=show;
+            menu.append(el('button','Notes',notes),el('button','Calculator',calc),q,list);
+            show();menu.style.display='block';
+          };
+          function back(){
+            if(menu.style.display=='block'){menu.style.display='none';return}
+            const open=[...document.querySelectorAll('.win')].filter(w=>w.style.display!='none');
+            open.sort((a,b)=>b.style.zIndex-a.style.zIndex);
+            if(open[0])open[0].close();
+          }
+          const tick=()=>$('#clock').textContent=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+          tick();setInterval(tick,10000);
+          </script>
+          EOF
+      - name: Build
+        run: gradle assembleDebug --no-daemon
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk WirelessDeX.apk
+          gh release create "v${{ github.run_number }}" WirelessDeX.apk --repo "${{ github.repository }}" --title "Wireless DeX ${{ github.run_number }}" --notes "APK"
